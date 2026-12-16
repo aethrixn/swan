@@ -1,0 +1,99 @@
+name: Cache experiment
+
+# Does caching the Swift toolchain and the Swift SDK for Android beat downloading them?
+#
+# `cold` runs swift-android setup on a clean runner, saves two caches, and runs setup a second time
+# in the same job (which must download nothing). `warm` is a fresh runner that restores the caches and
+# runs setup again, then builds a package to prove the restored files work. Every number is printed
+# as a RESULT line. Manual only; delete the caches afterwards (gh cache delete).
+on: workflow_dispatch
+
+env:
+  SWAN_VERSION: v0.1.1
+
+jobs:
+  cold:
+    runs-on: ubuntu-latest
+    outputs:
+      sdkdir: ${{ steps.paths.outputs.sdkdir }}
+    steps:
+      - name: apt, as cisum does it today
+        run: |
+          if dpkg -s binutils-gold libcurl4-openssl-dev >/dev/null 2>&1; then echo "RESULT apt_packages_already_installed=yes"; else echo "RESULT apt_packages_already_installed=no"; fi
+          t=$(date +%s); sudo apt-get update -qq; echo "RESULT apt_update_s=$(( $(date +%s) - t ))"
+          t=$(date +%s); sudo apt-get install -y -qq binutils-gold libcurl4-openssl-dev; echo "RESULT apt_install_s=$(( $(date +%s) - t ))"
+          echo "RESULT preinstalled_ndks=$(ls "$ANDROID_HOME/ndk" | tr '\n' ' ')"
+
+      - name: swan
+        run: |
+          curl -fsSL "https://github.com/atpugvaraa/swan/releases/download/$SWAN_VERSION/install.sh" | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: setup, cold
+        run: |
+          t=$(date +%s); swift-android setup --yes --use; echo "RESULT setup_cold_s=$(( $(date +%s) - t ))"
+
+      - name: setup again in the same job (the fast path must download nothing)
+        run: |
+          t=$(date +%s); swift-android setup --yes --use | tee second.txt; echo "RESULT setup_second_run_s=$(( $(date +%s) - t ))"
+          if grep -qiE 'downloading|installing swift' second.txt; then echo "RESULT second_run_downloaded=yes"; exit 1; fi
+
+      - name: paths and sizes
+        id: paths
+        run: |
+          root=$(swift sdk configure --show-configuration swift-6.4.2-RELEASE_android aarch64-unknown-linux-android28 | sed -n 's/^sdkRootPath: //p')
+          bundle=$(dirname "$(dirname "$root")")
+          echo "sdkdir=$(dirname "$bundle")" >> "$GITHUB_OUTPUT"
+          echo "RESULT sdk_dir=$(dirname "$bundle")"
+          echo "RESULT size_swiftly_mb=$(du -sm ~/.local/share/swiftly | cut -f1)"
+          echo "RESULT size_sdks_mb=$(du -sm "$(dirname "$bundle")" | cut -f1)"
+          echo "RESULT size_ndk_mb=$(du -sm "$ANDROID_HOME/ndk/30.0.16248370" | cut -f1)"
+
+      - name: save cache, swiftly
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.local/share/swiftly
+          key: swan-exp-swiftly-${{ github.run_id }}
+
+      - name: save cache, Swift SDK
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.paths.outputs.sdkdir }}
+          key: swan-exp-sdk-${{ github.run_id }}
+
+  warm:
+    needs: cold
+    runs-on: ubuntu-latest
+    steps:
+      - name: apt
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq binutils-gold libcurl4-openssl-dev
+
+      - name: swan
+        run: |
+          curl -fsSL "https://github.com/atpugvaraa/swan/releases/download/$SWAN_VERSION/install.sh" | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: restore cache, swiftly
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/share/swiftly
+          key: swan-exp-swiftly-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: restore cache, Swift SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ needs.cold.outputs.sdkdir }}
+          key: swan-exp-sdk-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: setup, warm
+        run: |
+          t=$(date +%s); swift-android setup --yes --use | tee warm.txt; echo "RESULT setup_warm_s=$(( $(date +%s) - t ))"
+          if grep -qiE 'downloading|installing swift' warm.txt; then echo "RESULT warm_downloaded_anyway=yes"; else echo "RESULT warm_downloaded_anyway=no"; fi
+
+      - name: a package builds for Android from the restored files
+        run: |
+          mkdir "$RUNNER_TEMP/hello" && cd "$RUNNER_TEMP/hello"
+          swift package init --type executable --name hello
+          swift android build
