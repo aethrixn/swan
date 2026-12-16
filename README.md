@@ -88,7 +88,68 @@ Built on [swift-java](https://github.com/swiftlang/swift-java) and the Swift SDK
 | [HelloActivity](Examples/HelloActivity) | The Activity above, with a button, in pure Swift. |
 | [HelloExtract](Examples/HelloExtract) | Java calling a typed Swift API (swift-java's jextract). |
 
-The same plugin also lets Swift subclass Minecraft's `Screen` in a Fabric mod.
+## Bonus: Swift inside Minecraft
+
+<p align="center">
+  <img src="docs/img/minecraft-screen.png" alt="A Minecraft 26.2 screen with a button labelled Press me (Swift)" width="620">
+</p>
+
+That screen is a Swift class. The same plugin that turns `MainActivity` into a Java subclass works on a
+desktop JVM: this one subclasses Minecraft's `Screen` inside a Fabric mod. It overrides `init()`, `tick()`
+and `onClose()`, keeps its state in Swift properties, and the button's click handler is a Swift closure.
+
+<details>
+<summary><code>AsmScreen.swift</code></summary>
+
+```swift
+import FabricKit
+import Swan
+import SwiftJava
+
+/// A Minecraft screen written in Swift. Minecraft calls `init()` when the screen opens or the
+/// window resizes, and `tick()` twenty times a second; both land in the overrides below.
+final class AsmScreen: MinecraftScreen {
+    var ticks = 0
+    var presses = 0
+    var onPress: MinecraftButtonOnPress?
+    var button: MinecraftButton?
+
+    override func `init`() {
+        super.`init`()
+        print("[ASM-SWIFT] AsmScreen.init, \(width)x\(height), title: \(getTitle()?.getString() ?? "nil")")
+
+        let env = javaEnvironment
+        // A Swift closure standing in for the Java interface Button.OnPress.
+        let onPress = MinecraftButtonOnPress.implemented(environment: env) { [unowned self] _, _ in
+            presses += 1
+            print("[ASM-SWIFT] button pressed \(presses)× after \(ticks) ticks")
+            return nil
+        }
+        let label = try! JavaClass<MinecraftComponent>(environment: env).literal("Press me (Swift)")?.as(MinecraftComponent.self)
+        let button = try! JavaClass<MinecraftButton>(environment: env).builder(label, onPress)?
+            .bounds(width / 2 - 100, height / 2 - 10, 200, 20)?
+            .build()
+        _ = addRenderableWidget(button?.as(MinecraftGuiEventListener.self))
+        self.onPress = onPress
+        self.button = button
+    }
+
+    override func tick() {
+        super.tick()
+        ticks += 1
+        if ticks % 20 == 0 { print("[ASM-SWIFT] AsmScreen.tick \(ticks)") }
+    }
+
+    override func onClose() {
+        print("[ASM-SWIFT] AsmScreen.onClose after \(ticks) ticks and \(presses) presses")
+        super.onClose()
+    }
+}
+```
+
+</details>
+
+The mod is not published yet.
 
 ## Limits
 
