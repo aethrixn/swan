@@ -12,7 +12,9 @@ import Foundation
 /// The Android SDK: `ANDROID_HOME`, or where Android Studio puts it.
 func androidHome() throws -> String {
     let environment = ProcessInfo.processInfo.environment
-    let home = environment["ANDROID_HOME"] ?? environment["ANDROID_SDK_ROOT"] ?? NSHomeDirectory() + "/Library/Android/sdk"
+    let guesses = [NSHomeDirectory() + "/Library/Android/sdk", NSHomeDirectory() + "/Android/Sdk"]  // Android Studio on macOS, on Linux
+    let home = environment["ANDROID_HOME"] ?? environment["ANDROID_SDK_ROOT"]
+        ?? guesses.first { FileManager.default.fileExists(atPath: $0) } ?? guesses[0]
     guard FileManager.default.fileExists(atPath: home) else {
         throw Failure(message: "no Android SDK at \(home). Set ANDROID_HOME.")
     }
@@ -52,7 +54,7 @@ func runApp(product: String, abi: String, api: String, libraries: [String], prod
     try? fm.removeItem(atPath: stage)
     try fm.createDirectory(atPath: "\(stage)/lib/\(abi)", withIntermediateDirectories: true)
     for library in libraries {
-        try fm.copyItem(atPath: library, toPath: "\(stage)/lib/\(abi)/\((library as NSString).lastPathComponent)")
+        try fm.copyItem(atPath: library, toPath: "\(stage)/lib/\(abi)/\(URL(fileURLWithPath: library).lastPathComponent)")
     }
 
     // Java sources: javac to .class, d8 to classes.dex.
@@ -157,7 +159,7 @@ func aar(_ parsed: Invocation) throws {
     let strip = ndkLibraries.appendingPathComponent("../../../../bin/llvm-strip").standardized.path
     let release = invocation.buildArguments.contains("release")
     for library in built.libraries + built.runtime {
-        let name = (library as NSString).lastPathComponent
+        let name = URL(fileURLWithPath: library).lastPathComponent
         if release, name != "libc++_shared.so" {
             try run([strip, "-o", "\(stage)/jni/\(abi)/\(name)", library])
         } else {

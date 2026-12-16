@@ -30,18 +30,37 @@ swift android run HelloActivity    # build, package an APK, install, launch
 
 No Java, Kotlin or Gradle project. See [Examples/HelloActivity](Examples/HelloActivity).
 
-Every verb is a short list of ordinary commands: [docs/BY-HAND.md](docs/BY-HAND.md) lists them, to run or check yourself.
-
 ## Install
 
-Needs a swift.org toolchain, the matching [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html),
-the Android SDK (`ANDROID_HOME`, or Android Studio's default location) and a JDK.
-
 ```bash
-swift run swift-android install
+curl -fsSL https://github.com/atpugvaraa/swan/releases/latest/download/install.sh | bash
 ```
 
-That symlinks the built tool into the active toolchain. Repeat after installing a new toolchain.
+or with Homebrew:
+
+```bash
+brew install atpugvaraa/atpugvaraa/swan
+swift-android install
+```
+
+The script downloads the release for your machine (macOS 15+, universal; Linux x86_64), checks its
+sha256, installs `swift-android` to `~/.local/bin` (`SWAN_INSTALL_DIR` changes that; sudo only if the
+directory is not yours), links it into the active Swift toolchain so that `swift android` works, and
+tells you what is still missing: a swift.org toolchain (swiftly, not Xcode's), the
+[Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html),
+an Android SDK with an NDK (`ANDROID_HOME`), and for apps a JDK and `adb`.
+
+From source: `swift run swift-android install`. Link again after installing a new toolchain.
+
+## Quickstart
+
+1. Install, as above. A package with a dynamic library product is all it takes; no Gradle project.
+2. In the package: `swift android build --product MyLib` (Swift SDK and triple are found for you).
+3. Package it for a Gradle app: `swift android aar MyLib -c release --static-swift-stdlib`, then
+   `implementation(files("libs/MyLib.aar"))`.
+
+A real one is cisum's Swift bridge, `Packages/StreamingKit/AndroidBridge`, which is exactly step 3.
+Every verb is a short list of ordinary commands: [docs/BY-HAND.md](docs/BY-HAND.md).
 
 ## Verbs
 

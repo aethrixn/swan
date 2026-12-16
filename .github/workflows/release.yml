@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # a dry run: builds and uploads the tarballs as workflow artifacts, publishes nothing
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: macos-universal, os: macos-15 }
+          - { name: linux-x86_64, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift 6.4.2 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -O https://download.swift.org/swiftly/darwin/swiftly.pkg
+          installer -pkg swiftly.pkg -target CurrentUserHomeDirectory
+          ~/.swiftly/bin/swiftly init --quiet-shell-followup --assume-yes --skip-install
+          . ~/.swiftly/env.sh
+          swiftly install --use --assume-yes 6.4.2
+          echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Swift 6.4.2 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq binutils-gold libcurl4-openssl-dev
+          curl -fsSL "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" | tar xz
+          ./swiftly init --assume-yes --skip-install --quiet-shell-followup
+          . ~/.local/share/swiftly/env.sh
+          swiftly install --use --assume-yes 6.4.2
+          echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then ARCHS="--arch arm64 --arch x86_64"; else ARCHS="--static-swift-stdlib"; fi
+          swift build -c release --product swift-android $ARCHS
+          BIN=$(swift build -c release --product swift-android $ARCHS --show-bin-path)
+          [ "$RUNNER_OS" = macOS ] && codesign --force -s - "$BIN/swift-android"
+          cp LICENSE "$BIN/"
+          tar -C "$BIN" -czf "swan-${{ matrix.name }}.tar.gz" swift-android LICENSE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swan-${{ matrix.name }}
+          path: swan-${{ matrix.name }}.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: swan-*, merge-multiple: true }
+      - name: Checksums
+        run: sha256sum swan-*.tar.gz > checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            swan-*.tar.gz
+            checksums.txt
+            install.sh
+          generate_release_notes: true
+
+      - name: Update the Homebrew tap
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::warning::HOMEBREW_TAP_TOKEN is not set; the tap was not updated"; exit 0; fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          MAC=$(grep macos-universal checksums.txt | cut -d' ' -f1)
+          LINUX=$(grep linux-x86_64 checksums.txt | cut -d' ' -f1)
+          git clone "https://x-access-token:${TOKEN}@github.com/atpugvaraa/homebrew-atpugvaraa.git" tap
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@MACOS_SHA@/$MAC/" -e "s/@LINUX_SHA@/$LINUX/" \
+            packaging/homebrew/swan.rb > tap/Formula/swan.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/swan.rb
+          git commit -m "swan $VERSION"
+          git push

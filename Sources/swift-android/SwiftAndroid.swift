@@ -213,9 +213,14 @@ func install() throws {
     guard let info = output([swift, "-print-target-info"]),
           let json = try? JSONSerialization.jsonObject(with: Data(info.utf8)) as? [String: Any],
           let resources = (json["paths"] as? [String: Any])?["runtimeResourcePath"] as? String,
-          let me = Bundle.main.executableURL?.resolvingSymlinksInPath()
+          var me = Bundle.main.executableURL?.resolvingSymlinksInPath()
     else { throw Failure(message: "could not find the active toolchain") }
 
+    // Homebrew keeps each version in its Cellar, which `brew upgrade` deletes. Link its stable bin instead.
+    if case let path = me.path, let cellar = path.range(of: "/Cellar/") {
+        let stable = String(path[..<cellar.lowerBound]) + "/bin/swift-android"
+        if FileManager.default.fileExists(atPath: stable) { me = URL(fileURLWithPath: stable) }
+    }
     let link = URL(fileURLWithPath: resources).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("bin/swift-android")
     let files = FileManager.default
