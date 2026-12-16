@@ -12,9 +12,16 @@ let usage = """
           directory (AndroidManifest.xml, java/, res/) into an APK, installed and launched.
           Build options that take a value must be written --option=value.
 
-      aar <product> [--arch A] [--api N] [swift build options]
-          Build a dynamic library product into <product>.aar, for a Gradle app to depend on:
-          the Swift libraries, and any Java the package has or generates. -c release strips them.
+      aar <product> [--output PATH] [--install-to DIR] [--dynamic-stdlib] [--arch A] [--api N]
+                    [swift build options]
+          Build a dynamic library product into <product>.aar, for a Gradle app to depend on: the
+          Swift libraries, any Java the package has or generates, a loader class that loads them in
+          order, and consumer ProGuard/R8 rules (plus Android/proguard.txt if there is one).
+          The standard library is linked statically (--dynamic-stdlib packs the runtime instead),
+          with the OpenSSL and zlib that URLSession needs. -c release strips the libraries and
+          keeps the unstripped ones in <product>.symbols/. stdout is the archive's path.
+          --output is a file or a directory; --install-to copies the archive into a directory,
+          such as a Gradle app's libs.
 
       wrap <target> [--cp JAR]... [java.class ...]
           Write Swift wrappers for Java classes into Sources/<target>/Generated. New classes are
@@ -89,6 +96,9 @@ let swift: String = {
     return FileManager.default.isExecutableFile(atPath: beside) ? beside : "swift"
 }()
 
+/// Set by verbs whose stdout is their result: what they run then reports on stderr.
+nonisolated(unsafe) var childOutputToStandardError = false
+
 /// Runs a command, inheriting the terminal. A failing child ends this tool with the same status.
 /// `quiet` holds the output back and shows it only on failure (adb push reports every file).
 func run(_ command: [String], quiet: Bool = false) throws {
@@ -96,6 +106,7 @@ func run(_ command: [String], quiet: Bool = false) throws {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = command
     if quiet { process.standardOutput = pipe; process.standardError = pipe }
+    else if childOutputToStandardError { process.standardOutput = FileHandle.standardError }
     try process.run()
     let held = quiet ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
     process.waitUntilExit()
@@ -252,7 +263,7 @@ enum SwiftAndroid {
             case "run": try runOnDevice(Invocation(Array(arguments.dropFirst()), takesProduct: true))
             case "install": try install()
             case "setup": try setup(Array(arguments.dropFirst()))
-            case "aar": try aar(Invocation(Array(arguments.dropFirst()), takesProduct: true))
+            case "aar": try aar(Array(arguments.dropFirst()))
             case "wrap": try wrap(Array(arguments.dropFirst()))
             case "generate": try generate(Array(arguments.dropFirst()))  // run by the build plugin
             default: print(usage)

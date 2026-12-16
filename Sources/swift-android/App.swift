@@ -102,9 +102,9 @@ func abi(forArch arch: String) -> String {
 }
 
 /// Compiles every Java source the package has or generated. False when there is none.
-func compileJava(from source: String, into classes: String, androidJar: String) throws -> Bool {
+func compileJava(from source: String, into classes: String, androidJar: String, extraSources: [String] = []) throws -> Bool {
     let fm = FileManager.default
-    var java = files(under: "\(source)/java", withExtension: "java")
+    var java = files(under: "\(source)/java", withExtension: "java") + extraSources
     // Java subclasses the build plugin wrote for Swift classes. Other configurations leave their
     // own copies behind, so take the one this build just wrote.
     let generated = (output(["find", ".build", "-type", "d", "-name", "swan-java", "-not", "-path", "*/checkouts/*"]) ?? "")
@@ -126,12 +126,55 @@ func compileJava(from source: String, into classes: String, androidJar: String) 
     return true
 }
 
-/// `swift android aar`: an Android library archive a Gradle app can depend on.
-///
-///     AndroidManifest.xml   names the library's package
-///     classes.jar           compiled Java (empty when the package has none)
-///     jni/<abi>/*.so        the Swift libraries
-///     assets/               the package's Android/assets, if any
+/// What `swift android aar` takes besides swift build's own options.
+struct AarOptions: Equatable {
+    var output: String?  // where to write the .aar, a file or a directory
+    var installTo: String?  // a directory to copy it to, e.g. a Gradle app's libs
+    var isStatic: Bool
+    /// The rest, for swift build, with the static standard library (and the libraries it needs) added.
+    var buildArguments: [String]
+}
+
+/// A package that uses URLSession links libcurl, which needs OpenSSL and zlib. With the static
+/// standard library nothing links them for it, so the library is left with ~140 undefined symbols and
+/// fails when Android loads it. Adding them is harmless to a package that does not use them.
+let staticLinkLibraries = ["-Xlinker", "-lssl", "-Xlinker", "-lcrypto", "-Xlinker", "-lz"]
+
+func aarOptions(_ arguments: [String]) throws -> AarOptions {
+    var rest = arguments[...], kept: [String] = [], output: String?, installTo: String?, dynamic = false
+    while let argument = rest.popFirst() {
+        switch argument {
+        case "--output", "--install-to":
+            guard let value = rest.popFirst() else { throw Failure(message: "\(argument) needs a value") }
+            if argument == "--output" { output = value } else { installTo = value }
+        case "--dynamic-stdlib": dynamic = true
+        default: kept.append(argument)
+        }
+    }
+    if !dynamic {
+        if !kept.contains("--static-swift-stdlib") { kept.append("--static-swift-stdlib") }
+        if !kept.contains("-lssl") { kept += staticLinkLibraries }
+    }
+    return AarOptions(output: output, installTo: installTo, isStatic: !dynamic, buildArguments: kept)
+}
+
+/// `--output foo.aar` is that file; anything else is a directory to put `<product>.aar` in. (A path with
+/// no extension used to be handed to zip, which appended `.zip`.)
+func aarDestination(output: String, product: String) -> String {
+    if output.hasSuffix(".aar") { return output }
+    let directory = output.count > 1 && output.hasSuffix("/") ? String(output.dropLast()) : output
+    return "\(directory)/\(product).aar"
+}
+
+/// `-c release`, `--configuration release` or `--configuration=release`.
+func isRelease(_ arguments: [String]) -> Bool {
+    for (index, argument) in arguments.enumerated() {
+        if argument == "--configuration=release" { return true }
+        if ["-c", "--configuration"].contains(argument), arguments.indices.contains(index + 1), arguments[index + 1] == "release" { return true }
+    }
+    return false
+}
+
 /// `swift android aar Product -c release --static-swift-stdlib`: nothing runs, so words after the
 /// product are more options, not a program's arguments.
 func aarInvocation(_ parsed: Invocation) throws -> Invocation {
@@ -144,8 +187,58 @@ func aarInvocation(_ parsed: Invocation) throws -> Invocation {
     return invocation
 }
 
-func aar(_ parsed: Invocation) throws {
-    let invocation = try aarInvocation(parsed)
+/// The rules an app's R8 needs for this library. Swift finds Java classes by name, and Java finds
+/// Swift through native methods named after their class, so neither may be renamed or removed.
+func consumerProguardRules(package extra: String?) -> String {
+    var rules = """
+        # Added by swift android aar.
+        -keepclasseswithmembernames class * { native <methods>; }
+        -keep class swan.** { *; }
+
+        """
+    if let extra, !extra.isEmpty { rules += "\n# From the package's Android/proguard.txt\n\(extra)\n" }
+    return rules
+}
+
+/// `package="..."` of an AndroidManifest.xml.
+func manifestPackage(_ xml: String) -> String? {
+    xml.firstMatch(of: /<manifest[^>]*\spackage="([^"]+)"/).map { String($0.1) }
+}
+
+/// A Java class that loads the Swift libraries in the order they need, so an app does not have to
+/// know that libc++_shared.so goes first.
+func loaderSource(package: String, product: String) -> (name: String, source: String) {
+    let name = product.filter { $0.isLetter || $0.isNumber || $0 == "_" } + "Loader"
+    return (name, """
+        package \(package);
+
+        /** Loads \(product) and what it needs. Call once, before the first native call. */
+        public final class \(name) {
+            private static boolean loaded;
+
+            private \(name)() {}
+
+            public static synchronized void load() {
+                if (loaded) return;
+                System.loadLibrary("c++_shared");
+                System.loadLibrary("\(product)");
+                loaded = true;
+            }
+        }
+
+        """)
+}
+
+/// Where the unstripped libraries go: `Product.aar` → `Product.symbols`.
+func symbolsDirectory(forArchive archive: String) -> String {
+    (archive.hasSuffix(".aar") ? String(archive.dropLast(4)) : archive) + ".symbols"
+}
+
+func aar(_ arguments: [String]) throws {
+    let options = try aarOptions(arguments)
+    // stdout is the archive's path, so a script can capture it; everything else goes to stderr.
+    childOutputToStandardError = true
+    let invocation = try aarInvocation(try Invocation(options.buildArguments, takesProduct: true))
     let built = try buildProduct(invocation)
     let fm = FileManager.default
     let source = fm.currentDirectoryPath + "/Android"
@@ -154,45 +247,74 @@ func aar(_ parsed: Invocation) throws {
     let abi = abi(forArch: built.arch)
 
     let stage = "\(built.products)/\(built.product).aar-stage"
-    let archive = "\(built.products)/\(built.product).aar"
+    var archive = "\(built.products)/\(built.product).aar"
+    if let output = options.output {
+        archive = aarDestination(output: output, product: built.product)
+        try fm.createDirectory(atPath: URL(fileURLWithPath: archive).deletingLastPathComponent().path, withIntermediateDirectories: true)
+    }
     try? fm.removeItem(atPath: stage)
     try? fm.removeItem(atPath: archive)
     try fm.createDirectory(atPath: "\(stage)/jni/\(abi)", withIntermediateDirectories: true)
     try fm.createDirectory(atPath: "\(stage)/classes", withIntermediateDirectories: true)
 
     // Release builds are stripped: debug info is most of a Swift library's size. llvm-strip sits
-    // in the NDK that the SDK's sysroot links to.
+    // in the NDK that the SDK's sysroot links to. The unstripped libraries are kept beside the
+    // archive, for ndk-stack and a debugger, when a native crash needs a symbol name.
     let ndkLibraries = URL(fileURLWithPath: built.libraries[0]).deletingLastPathComponent().resolvingSymlinksInPath()
     let strip = ndkLibraries.appendingPathComponent("../../../../bin/llvm-strip").standardized.path
-    let release = invocation.buildArguments.contains("release")
+    let release = isRelease(invocation.buildArguments)
+    let symbols = symbolsDirectory(forArchive: archive)
+    if release {
+        try? fm.removeItem(atPath: symbols)
+        try fm.createDirectory(atPath: "\(symbols)/\(abi)", withIntermediateDirectories: true)
+    }
     for library in built.libraries + built.runtime {
         let name = URL(fileURLWithPath: library).lastPathComponent
         if release, name != "libc++_shared.so" {
             try run([strip, "-o", "\(stage)/jni/\(abi)/\(name)", library])
+            try fm.copyItem(atPath: library, toPath: "\(symbols)/\(abi)/\(name)")
         } else {
             try fm.copyItem(atPath: library, toPath: "\(stage)/jni/\(abi)/\(name)")
         }
     }
 
-    _ = try compileJava(from: source, into: "\(stage)/classes", androidJar: androidJar)
-    try run(["jar", "--create", "--file", "\(stage)/classes.jar", "-C", "\(stage)/classes", "."])
-    try fm.removeItem(atPath: "\(stage)/classes")
-
+    // The manifest names the library's package, which the loader class lives in.
+    let manifest: String
     if fm.fileExists(atPath: "\(source)/AndroidManifest.xml") {
-        try fm.copyItem(atPath: "\(source)/AndroidManifest.xml", toPath: "\(stage)/AndroidManifest.xml")
+        manifest = try String(contentsOfFile: "\(source)/AndroidManifest.xml", encoding: .utf8)
     } else {
-        try """
+        manifest = """
             <?xml version="1.0" encoding="utf-8"?>
             <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="swift.\(built.product.lowercased())">
                 <uses-sdk android:minSdkVersion="\(invocation.api)" />
             </manifest>
 
-            """.write(toFile: "\(stage)/AndroidManifest.xml", atomically: true, encoding: .utf8)
+            """
     }
+    try manifest.write(toFile: "\(stage)/AndroidManifest.xml", atomically: true, encoding: .utf8)
+
+    let loader = loaderSource(package: manifestPackage(manifest) ?? "swift.\(built.product.lowercased())", product: built.product)
+    try fm.createDirectory(atPath: "\(stage)/loader", withIntermediateDirectories: true)
+    try loader.source.write(toFile: "\(stage)/loader/\(loader.name).java", atomically: true, encoding: .utf8)
+    _ = try compileJava(from: source, into: "\(stage)/classes", androidJar: androidJar, extraSources: ["\(stage)/loader/\(loader.name).java"])
+    try run(["jar", "--create", "--file", "\(stage)/classes.jar", "-C", "\(stage)/classes", "."])
+    try fm.removeItem(atPath: "\(stage)/classes")
+    try fm.removeItem(atPath: "\(stage)/loader")
+
+    let own = (try? String(contentsOfFile: "\(source)/proguard.txt", encoding: .utf8))
+    try consumerProguardRules(package: own).write(toFile: "\(stage)/proguard.txt", atomically: true, encoding: .utf8)
     if fm.fileExists(atPath: "\(source)/assets") { try fm.copyItem(atPath: "\(source)/assets", toPath: "\(stage)/assets") }
     try "".write(toFile: "\(stage)/R.txt", atomically: true, encoding: .utf8)  // Gradle expects one, even empty
 
     try run(["sh", "-c", "cd '\(stage)' && zip -q -r '\(archive)' ."])
     try fm.removeItem(atPath: stage)
-    print(archive)
+
+    var result = archive
+    if let installTo = options.installTo {
+        try fm.createDirectory(atPath: installTo, withIntermediateDirectories: true)
+        result = "\(installTo)/\(built.product).aar"
+        try? fm.removeItem(atPath: result)
+        try fm.copyItem(atPath: archive, toPath: result)
+    }
+    print(result)
 }

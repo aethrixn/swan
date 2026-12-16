@@ -2,6 +2,7 @@
 # Installs swan (`swift android`).
 #   curl -fsSL https://github.com/atpugvaraa/swan/releases/latest/download/install.sh | bash
 # SWAN_VERSION=v0.1.0 picks a release; SWAN_BASE_URL overrides where assets come from (tests); SWAN_INSTALL_DIR picks the directory (default ~/.local/bin); SWAN_SKIP_LINK=1 leaves the toolchain alone (tests).
+# In CI (CI is set) or with SWAN_SKIP_CHECKS=1 it only installs: `swift-android setup` does the checking.
 set -euo pipefail
 
 REPO=atpugvaraa/swan
@@ -34,6 +35,8 @@ $SUDO mkdir -p "$DIR"
 $SUDO install -m 755 "$TMP/swift-android" "$DIR/swift-android"
 echo "Installed $DIR/swift-android"
 case ":$PATH:" in *":$DIR:"*) ;; *) echo "Add $DIR to your PATH." ;; esac
+
+if [ -n "${CI:-}" ] || [ -n "${SWAN_SKIP_CHECKS:-}" ]; then exit 0; fi
 
 # What swan needs next. Missing pieces are reported, not fatal.
 echo

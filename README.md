@@ -72,7 +72,7 @@ Every verb is a short list of ordinary commands: [docs/BY-HAND.md](docs/BY-HAND.
 |---|---|
 | `swift android build` | Cross-compile the package. Other options go to `swift build`. |
 | `swift android run <product> [args]` | An executable runs from the device's shell and returns its exit status. A dynamic library is packaged as an app, installed and launched. |
-| `swift android aar <product>` | Package a dynamic library as `<product>.aar` for a Gradle app: `implementation(files("libs/<product>.aar"))`. `-c release` strips it. |
+| `swift android aar <product>` | Package a dynamic library as `<product>.aar` for a Gradle app: `implementation(files("libs/<product>.aar"))`. Static Swift runtime with the OpenSSL/zlib URLSession needs, a loader class, consumer R8 rules, and with `-c release` stripped libraries plus a `.symbols/` copy. `--output`, `--install-to DIR`; stdout is the path. |
 | `swift android wrap <target> [java.class …]` | Generate Swift wrappers for Java classes into `Sources/<target>/Generated`. |
 | `swift android setup` | Check and install the toolchain, Swift SDK for Android, NDK and links, pinned together. `--check` only reports. |
 | `swift android install` | Link the tool into the active toolchain. |

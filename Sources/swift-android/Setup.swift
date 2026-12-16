@@ -191,9 +191,68 @@ func ensureToolchain(_ pins: Pins, _ options: SetupOptions) throws {
     }
 }
 
-func ensureSDK(_ pins: Pins, _ options: SetupOptions) throws {
+func isNonInteractive(_ options: SetupOptions) -> Bool {
+    options.yes || ProcessInfo.processInfo.environment["CI"] != nil
+}
+
+/// Fetching the SDK archive does not depend on the toolchain, so start it while the toolchain installs.
+/// Only worth it when the toolchain has to install, and only when nobody is about to be asked.
+func shouldPredownloadSDK(check: Bool, nonInteractive: Bool, toolchainMatches: Bool, sdkInstalled: Bool, hasChecksum: Bool) -> Bool {
+    !check && nonInteractive && !toolchainMatches && !sdkInstalled && hasChecksum
+}
+
+/// `swift sdk install` recognises an archive by its extension.
+func sdkDownloadPath(_ pins: Pins) -> String {
+    NSTemporaryDirectory() + "swan-sdk/\(pins.sdkName).artifactbundle.tar.gz"
+}
+
+struct SDKDownload {
+    let process: Process
+    let file: String
+}
+
+func startSDKDownload(_ pins: Pins, _ options: SetupOptions) -> SDKDownload? {
+    guard shouldPredownloadSDK(check: options.check, nonInteractive: isNonInteractive(options), toolchainMatches: toolchainMatches(pins),
+                               sdkInstalled: sdkInstalled(pins), hasChecksum: pins.sdkChecksum != nil)
+    else { return nil }
+    let file = sdkDownloadPath(pins)
+    try? FileManager.default.createDirectory(atPath: URL(fileURLWithPath: file).deletingLastPathComponent().path, withIntermediateDirectories: true)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["curl", "-fsSL", "-o", file, pins.sdkURL]
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return nil }
+    return SDKDownload(process: process, file: file)
+}
+
+func sha256(of path: String) -> String? {
+    output(["sh", "-c", "(sha256sum '\(path)' 2>/dev/null || shasum -a 256 '\(path)') | cut -d' ' -f1"])
+}
+
+/// Prints how long a step took, when it took long enough to matter.
+func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+    let start = Date()
+    defer {
+        let seconds = Int(Date().timeIntervalSince(start))
+        if seconds >= 2 { print("  \(name): \(seconds)s") }
+    }
+    return try body()
+}
+
+func ensureSDK(_ pins: Pins, _ options: SetupOptions, download: SDKDownload? = nil) throws {
     guard toolchainMatches(pins), !sdkInstalled(pins) else { return }  // the SDK installs into the active toolchain
     guard confirm("Install the Swift SDK for Android (\(pins.sdkName))?", options) else { return }
+    if let download {
+        download.process.waitUntilExit()
+        // A local archive gets no --checksum from swift sdk install, so check it here.
+        if download.process.terminationStatus == 0, let expected = pins.sdkChecksum, sha256(of: download.file) == expected {
+            try run([swift, "sdk", "install", download.file])
+            try? FileManager.default.removeItem(atPath: download.file)
+            return
+        }
+        print("The SDK archive fetched in the background was not usable; fetching it again.")
+    }
     try run([swift, "sdk", "install", pins.sdkURL] + (pins.sdkChecksum.map { ["--checksum", $0] } ?? []))
 }
 
@@ -250,10 +309,12 @@ func setup(_ arguments: [String]) throws {
 
     if options.check { exit(report() ? 0 : 1) }
 
-    try ensureToolchain(pins, options)
-    try ensureSDK(pins, options)
-    try ensureNDK(pins, options)
-    try ensureLinked(pins, options)
+    let download = startSDKDownload(pins, options)
+    try timed("toolchain") { try ensureToolchain(pins, options) }
+    try timed("Swift SDK") { try ensureSDK(pins, options, download: download) }
+    download?.process.terminate()  // a no-op when it finished; stops it when the SDK was not needed
+    try timed("NDK") { try ensureNDK(pins, options) }
+    try timed("link") { try ensureLinked(pins, options) }
     if toolchainMatches(pins), !verbLinked() { try install() }
 
     // GitHub Actions: leave the next steps what they need. Each step is a new shell, so a toolchain

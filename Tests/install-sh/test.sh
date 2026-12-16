@@ -21,7 +21,16 @@ echo "$SUM  $ASSET" > "$TMP/rel/checksums.txt"
 
 install() { HOME="$TMP/home" SWAN_BASE_URL="file://$TMP/rel" SWAN_INSTALL_DIR="$TMP/bin" SWAN_SKIP_LINK=1 bash "$ROOT/install.sh"; }
 
-install > "$TMP/out" 2>&1 || { cat "$TMP/out"; fail "install.sh failed on a good release"; }
+# Outside CI it reports what swan needs; in CI it only installs (setup does the checking there).
+env -u CI -u SWAN_SKIP_CHECKS HOME="$TMP/home" SWAN_BASE_URL="file://$TMP/rel" SWAN_INSTALL_DIR="$TMP/bin" SWAN_SKIP_LINK=1 bash "$ROOT/install.sh" > "$TMP/out" 2>&1 \
+  || { cat "$TMP/out"; fail "install.sh failed on a good release"; }
+grep -qE '^(ok|--)  swift' "$TMP/out" || fail "outside CI install.sh should report on swift"
+rm -rf "$TMP/bin"
+CI=true install > "$TMP/ci-out" 2>&1 || { cat "$TMP/ci-out"; fail "install.sh failed in CI mode"; }
+! grep -qE '^(ok|--)  ' "$TMP/ci-out" || fail "in CI install.sh should not run its checks"
+[ -x "$TMP/bin/swift-android" ] || fail "CI mode did not install"
+rm -rf "$TMP/bin"
+install > /dev/null 2>&1
 [ "$("$TMP/bin/swift-android" hi)" = "stub swift-android hi" ] || fail "the installed binary is not the one in the tarball"
 
 rm -rf "$TMP/bin"

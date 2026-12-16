@@ -5,7 +5,7 @@ name: Setup test
 on:
   workflow_dispatch:
   push:
-    paths: ["Sources/swift-android/Setup.swift", ".github/workflows/setup-test.yml"]
+    paths: ["Sources/swift-android/Setup.swift", "Sources/swift-android/App.swift", ".github/workflows/setup-test.yml"]
 
 jobs:
   setup:
@@ -41,3 +41,25 @@ jobs:
           mkdir "$RUNNER_TEMP/hello" && cd "$RUNNER_TEMP/hello"
           swift package init --type executable --name hello
           swift android build
+
+      - name: An aar builds, says where it is, and carries what an app needs
+        run: |
+          mkdir -p "$RUNNER_TEMP/lib/Sources/Lib" && cd "$RUNNER_TEMP/lib"
+          cat > Package.swift <<'PACKAGE'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(name: "Lib", products: [.library(name: "Lib", type: .dynamic, targets: ["Lib"])], targets: [.target(name: "Lib")])
+          PACKAGE
+          echo 'public func answer() -> Int { 42 }' > Sources/Lib/Lib.swift
+          ARCHIVE=$(swift android aar Lib -c release --output "$RUNNER_TEMP/out" --install-to "$RUNNER_TEMP/app-libs")
+          echo "archive: $ARCHIVE"
+          [ "$ARCHIVE" = "$RUNNER_TEMP/app-libs/Lib.aar" ] || { echo "stdout was not just the installed path"; exit 1; }
+          [ -f "$RUNNER_TEMP/out/Lib.aar" ] || { echo "--output did not write the archive"; exit 1; }
+          unzip -l "$ARCHIVE" | tee listing.txt
+          for entry in proguard.txt AndroidManifest.xml classes.jar jni/arm64-v8a/libLib.so 'jni/arm64-v8a/libc++_shared.so'; do
+            grep -qF "$entry" listing.txt || { echo "missing $entry"; exit 1; }
+          done
+          unzip -p "$ARCHIVE" classes.jar > classes.jar
+          jar tf classes.jar | grep -q 'LibLoader.class' || { echo "no loader class"; exit 1; }
+          unzip -p "$ARCHIVE" proguard.txt | grep -q 'native <methods>' || { echo "no keep rule for native methods"; exit 1; }
+          [ -f "$RUNNER_TEMP/out/Lib.symbols/arm64-v8a/libLib.so" ] || { echo "no unstripped symbols"; exit 1; }

@@ -153,3 +153,111 @@ private let screenWrappers = ["Screen": "net.minecraft.Screen", "ButtonBuilder":
     let path = swiftlyPath()
     #expect(path == nil || path!.hasPrefix("/"))
 }
+
+// MARK: - aar
+
+/// A static build left ~140 OpenSSL, zlib and curl symbols undefined for any package using URLSession,
+/// so the library failed when Android loaded it. aar now links the static standard library and those libraries.
+@Test func aarIsStaticWithTheLibrariesURLSessionNeedsByDefault() throws {
+    let options = try aarOptions(["Net", "-c", "release"])
+    #expect(options.isStatic)
+    #expect(options.buildArguments.contains("--static-swift-stdlib"))
+    #expect(Array(options.buildArguments.suffix(6)) == ["-Xlinker", "-lssl", "-Xlinker", "-lcrypto", "-Xlinker", "-lz"])
+    // Asking for static twice, or for the libraries, does not repeat them.
+    let again = try aarOptions(["Net", "--static-swift-stdlib"] + staticLinkLibraries + ["-lssl"])
+    #expect(again.buildArguments.filter { $0 == "--static-swift-stdlib" }.count == 1)
+    #expect(again.buildArguments.filter { $0 == "-lcrypto" }.count == 1)
+}
+
+@Test func aarCanKeepTheDynamicRuntime() throws {
+    let options = try aarOptions(["Net", "--dynamic-stdlib"])
+    #expect(!options.isStatic)
+    #expect(options.buildArguments == ["Net"])
+}
+
+/// `--output` and `--install-to` are ours: swift build must not see them, wherever they are written.
+@Test func aarOptionsAreTakenOutFromAnywhereOnTheLine() throws {
+    let after = try aarOptions(["Net", "--output", "dist", "-c", "release", "--install-to", "app/libs"])
+    let before = try aarOptions(["--install-to", "app/libs", "--output", "dist", "Net", "-c", "release"])
+    for options in [after, before] {
+        #expect(options.output == "dist")
+        #expect(options.installTo == "app/libs")
+        #expect(!options.buildArguments.contains("--output") && !options.buildArguments.contains("dist"))
+        #expect(options.buildArguments.contains("Net"))
+    }
+    #expect(throws: Failure.self) { try aarOptions(["Net", "--output"]) }
+}
+
+/// `--output dist` was handed to zip, which wrote `dist.zip`: a path is a file only when it says `.aar`.
+@Test func aarOutputIsAFileOnlyWhenItEndsInAar() {
+    #expect(aarDestination(output: "build/Net.aar", product: "Net") == "build/Net.aar")
+    #expect(aarDestination(output: "build", product: "Net") == "build/Net.aar")
+    #expect(aarDestination(output: "build/", product: "Net") == "build/Net.aar")
+}
+
+/// Release was detected by "any argument contains `release`", which `--release-notes` would also satisfy.
+@Test func releaseMeansTheConfigurationOption() {
+    #expect(isRelease(["-c", "release"]))
+    #expect(isRelease(["--configuration", "release"]))
+    #expect(isRelease(["--configuration=release"]))
+    #expect(!isRelease(["-c", "debug", "--product", "release-tools"]))
+    #expect(!isRelease([]))
+}
+
+/// R8 renames classes; Swift finds Java classes by name and Java finds Swift by native method names.
+@Test func theAARCarriesRulesThatKeepNativeMethodsAndSwanClasses() {
+    let rules = consumerProguardRules(package: nil)
+    #expect(rules.contains("-keepclasseswithmembernames class * { native <methods>; }"))
+    #expect(rules.contains("-keep class swan.** { *; }"))
+    #expect(consumerProguardRules(package: "-keep class my.Callback { *; }").contains("-keep class my.Callback { *; }"))
+}
+
+/// The app had to know that libc++_shared.so loads before the library; a generated loader knows it.
+@Test func theLoaderLoadsLibcxxBeforeTheLibrary() throws {
+    let loader = loaderSource(package: "swift.cisumbridge", product: "CisumBridge")
+    #expect(loader.name == "CisumBridgeLoader")
+    let source = loader.source
+    #expect(source.contains("package swift.cisumbridge;"))
+    let libcxx = try #require(source.range(of: "loadLibrary(\"c++_shared\")"))
+    let library = try #require(source.range(of: "loadLibrary(\"CisumBridge\")"))
+    #expect(libcxx.lowerBound < library.lowerBound)
+    #expect(loaderSource(package: "a", product: "My-Lib 2").name == "MyLib2Loader")
+}
+
+@Test func theLoaderLivesInTheManifestsPackage() {
+    #expect(manifestPackage("<manifest xmlns:android=\"x\" package=\"com.example.lib\">") == "com.example.lib")
+    #expect(manifestPackage("<manifest package=\"a.b\"\n  xmlns:android=\"x\">") == "a.b")
+    #expect(manifestPackage("<application/>") == nil)
+}
+
+@Test func symbolsSitBesideTheArchive() {
+    #expect(symbolsDirectory(forArchive: "dist/Net.aar") == "dist/Net.symbols")
+}
+
+// MARK: - setup
+
+/// The SDK archive downloads while the toolchain installs, but only when that is a win and nobody is
+/// about to be asked a question (a 1 GB download before "install it? n" would be rude).
+@Test func theSDKDownloadsInTheBackgroundOnlyWhenItHelps() {
+    func should(check: Bool = false, quiet: Bool = true, toolchainOK: Bool = false, sdkOK: Bool = false, checksum: Bool = true) -> Bool {
+        shouldPredownloadSDK(check: check, nonInteractive: quiet, toolchainMatches: toolchainOK, sdkInstalled: sdkOK, hasChecksum: checksum)
+    }
+    #expect(should())
+    #expect(!should(check: true))  // --check changes nothing
+    #expect(!should(quiet: false))  // it would ask first
+    #expect(!should(toolchainOK: true))  // nothing to overlap with
+    #expect(!should(sdkOK: true))
+    #expect(!should(checksum: false))  // an unverified download is not trusted
+}
+
+@Test func theBackgroundSDKArchiveNameIsOneSwiftRecognises() throws {
+    let pins = try resolvePins(swift: nil, config: [:])
+    #expect(sdkDownloadPath(pins).hasSuffix("swift-6.4.2-RELEASE_android.artifactbundle.tar.gz"))
+}
+
+/// install.sh in CI ran four `swift` health checks that `setup` runs again, 12 to 39 s on a runner.
+@Test func installShSkipsItsChecksInCI() throws {
+    let install = try repoFile("install.sh")
+    #expect(install.contains("${CI:-}"))
+    #expect(install.contains("exit 0"))
+}

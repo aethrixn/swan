@@ -164,25 +164,41 @@ One `--cp` per jar. The lines it prints with "has not been translated" are the s
 `aar()` in `App.swift`. An AAR is a zip a Gradle app depends on.
 
 ```bash
-swift build --swift-sdk $SDK --triple $TRIPLE --product CisumBridge -c release --static-swift-stdlib
+# static standard library, plus the libraries URLSession's libcurl needs (else ~140 symbols stay undefined)
+swift build --swift-sdk $SDK --triple $TRIPLE --product CisumBridge -c release --static-swift-stdlib \
+    -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz
 S=$BIN/CisumBridge.aar-stage; mkdir -p $S/jni/arm64-v8a $S/classes
 <ndk>/toolchains/llvm/prebuilt/*/bin/llvm-strip -o $S/jni/arm64-v8a/libCisumBridge.so $BIN/libCisumBridge.so
 cp <libc++_shared.so> $S/jni/arm64-v8a/
-jar --create --file $S/classes.jar -C $S/classes .    # compiled Java, or empty
-# AndroidManifest.xml: Android/AndroidManifest.xml, or a generated one naming the package
+cp $BIN/libCisumBridge.so Product.symbols/arm64-v8a/        # the unstripped copy, for ndk-stack
+# a loader class (loads libc++_shared, then the library), compiled with the package's Java
+javac --release 17 -classpath $JAR -d $S/classes <CisumBridgeLoader.java and any other Java>
+jar --create --file $S/classes.jar -C $S/classes .
+# proguard.txt: keep native methods and swan.*, then Android/proguard.txt if the package has one
+# AndroidManifest.xml: Android/AndroidManifest.xml, or a generated one naming package swift.<product>
 touch $S/R.txt
 (cd $S && zip -q -r $BIN/CisumBridge.aar .)
 ```
 
-Check it, and use it:
+Check it:
 
 ```bash
-unzip -l $BIN/CisumBridge.aar
+unzip -l CisumBridge.aar
+unzip -p CisumBridge.aar classes.jar > c.jar && jar tf c.jar         # swift/cisumbridge/CisumBridgeLoader.class
+unzip -p CisumBridge.aar proguard.txt
+unzip -p CisumBridge.aar jni/arm64-v8a/libCisumBridge.so > x.so
+llvm-nm -D --undefined-only x.so | grep -cE '^(BIO|SSL|X509|EVP|curl)'   # 0
 ```
+
+Use it, and the loader:
 
 ```kotlin
 dependencies { implementation(files("libs/CisumBridge.aar")) }
+// before the first native call: swift.cisumbridge.CisumBridgeLoader.load()
 ```
+
+`--output PATH` (a `.aar` file, or a directory), `--install-to DIR` (also copy there), `--dynamic-stdlib`
+(pack the Swift runtime instead). stdout is the archive's path; the build's own output is on stderr.
 
 ## 7. The Minecraft mod
 
