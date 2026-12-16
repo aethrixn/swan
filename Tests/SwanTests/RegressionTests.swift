@@ -102,7 +102,10 @@ private let screenWrappers = ["Screen": "net.minecraft.Screen", "ButtonBuilder":
 /// `as NSString` does not compile on Linux, where the release is built.
 @Test func sourcesAvoidWhatDoesNotCompileOnLinux() throws {
     for file in ["SwiftAndroid", "App", "Subclasses", "Wrap", "Setup"] {
-        #expect(!(try repoFile("Sources/swift-android/\(file).swift")).contains(" as NSString"), "\(file).swift")
+        let source = try repoFile("Sources/swift-android/\(file).swift")
+        #expect(!source.contains(" as NSString"), "\(file).swift")
+        // Swift 6 on Linux: "reference to var 'stdout' is not concurrency-safe".
+        #expect(!source.contains("fflush(stdout)"), "\(file).swift")
     }
 }
 
@@ -130,4 +133,16 @@ private let screenWrappers = ["Screen": "net.minecraft.Screen", "ButtonBuilder":
 /// Re-running a release found the formula unchanged, and `git commit` failed on nothing to commit.
 @Test func theTapStepSkipsAFormulaThatDidNotChange() throws {
     #expect(try repoFile(".github/workflows/release.yml").contains("git diff --cached --quiet"))
+}
+
+/// `swiftly use` without --global-default wrote a .swift-version file into the project directory.
+@Test func switchingToolchainNeverWritesIntoTheCurrentDirectory() {
+    #expect(swiftlyUseArguments("6.4.2") == ["use", "--global-default", "--assume-yes", "6.4.2"])
+}
+
+/// Each CI step is a new shell: setup left swiftly's toolchain off PATH, so the next step used Xcode's Swift.
+@Test func ciGetsSwiftlysBinDirectoryOnPath() {
+    #expect(swiftlyBinDirectory("/Users/runner/.swiftly/bin/swiftly") == "/Users/runner/.swiftly/bin")
+    #expect(swiftlyBinDirectory("swiftly") == nil)  // already on PATH
+    #expect(swiftlyBinDirectory(nil) == nil)
 }

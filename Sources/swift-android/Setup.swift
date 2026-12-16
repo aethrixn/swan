@@ -88,7 +88,7 @@ func loadConfig() -> [String: Any] {
 func confirm(_ question: String, _ options: SetupOptions) -> Bool {
     if options.yes || ProcessInfo.processInfo.environment["CI"] != nil { return true }
     print("\(question) [y/N] ", terminator: "")
-    fflush(stdout)
+    fflush(nil)  // not stdout: Swift 6 rejects that global on Linux
     return readLine()?.lowercased().hasPrefix("y") == true
 }
 
@@ -156,6 +156,16 @@ func bootstrapSwiftly() throws {
     #endif
 }
 
+/// Global, because a plain `swiftly use` writes a .swift-version file into the current directory,
+/// which for a project would drop a file into its repository.
+func swiftlyUseArguments(_ version: String) -> [String] { ["use", "--global-default", "--assume-yes", version] }
+
+/// The directory a later CI step needs on PATH to find swiftly's toolchain, when it is not already there.
+func swiftlyBinDirectory(_ swiftly: String?) -> String? {
+    guard let swiftly, swiftly.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: swiftly).deletingLastPathComponent().path
+}
+
 func ensureToolchain(_ pins: Pins, _ options: SetupOptions) throws {
     if toolchainMatches(pins) { return }
     var swiftly = swiftlyPath()
@@ -170,7 +180,7 @@ func ensureToolchain(_ pins: Pins, _ options: SetupOptions) throws {
         try run([swiftly, "install", "--assume-yes", pins.swift])
     }
     if options.use {
-        try run([swiftly, "use", "--assume-yes", pins.swift])
+        try run([swiftly] + swiftlyUseArguments(pins.swift))
         // This process keeps its old PATH, so later steps would still find the old `swift`.
         if swiftly != "swiftly" {
             let bin = URL(fileURLWithPath: swiftly).deletingLastPathComponent().path
@@ -246,7 +256,14 @@ func setup(_ arguments: [String]) throws {
     try ensureLinked(pins, options)
     if toolchainMatches(pins), !verbLinked() { try install() }
 
-    // GitHub Actions: leave the next steps what they need.
+    // GitHub Actions: leave the next steps what they need. Each step is a new shell, so a toolchain
+    // switched to here is invisible to them unless its directory goes on PATH.
+    if let file = ProcessInfo.processInfo.environment["GITHUB_PATH"], let bin = swiftlyBinDirectory(swiftlyPath()),
+       let handle = FileHandle(forWritingAtPath: file) {
+        handle.seekToEndOfFile()
+        handle.write(Data((bin + "\n").utf8))
+        handle.closeFile()
+    }
     if let file = ProcessInfo.processInfo.environment["GITHUB_ENV"], let home = try? androidHome() {
         var lines = "ANDROID_HOME=\(home)\n"
         if let ndk = ndkPath(pins) { lines += "ANDROID_NDK_HOME=\(ndk)\n" }
