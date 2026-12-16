@@ -1,12 +1,26 @@
 <p align="center">
-  <img src="docs/swan-logo.svg" alt="swan" width="320">
+  <img src="docs/swan-logo.svg" alt="Swan" width="260">
 </p>
 
-# swan - Swift Android Tooling
+<h1 align="center">Swan</h1>
 
-`swift android <verb>`: Android as a keyword in the normal Swift workflow. There is no separate CLI
-to learn; the `swift` driver runs `swift-android` from the toolchain's `usr/bin`, the same way it
-runs `swift-build`. The Swift SDK for Android and swift-java are used as released.
+<p align="center">
+  <b>Swift on Android, without the glue.</b><br>
+  <code>swift android build · run · aar · setup</code> and Swift classes that extend Java classes.
+</p>
+
+<p align="center">
+  <a href="https://github.com/atpugvaraa/swan/actions/workflows/ci.yml"><img src="https://github.com/atpugvaraa/swan/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/atpugvaraa/swan/releases/latest"><img src="https://img.shields.io/github/v/release/atpugvaraa/swan" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/atpugvaraa/swan" alt="MIT"></a>
+</p>
+
+<p align="center">
+  <img src="docs/img/demo.gif" alt="An Android Activity written in Swift: a counter that keeps its value when the app is left and reopened" width="260"><br>
+  <sub>An Activity written in Swift. The counters live in a Swift object and survive leaving the app.</sub>
+</p>
+
+## Swift extends Java
 
 ```swift
 import AndroidKit
@@ -24,11 +38,15 @@ final class MainActivity: Activity {
 }
 ```
 
-```bash
-swift android run HelloActivity    # build, package an APK, install, launch
-```
+No Java, no Kotlin, no Gradle project. `swift android run HelloActivity` builds the APK, installs it and launches it.
 
-No Java, Kotlin or Gradle project. See [Examples/HelloActivity](Examples/HelloActivity).
+A JVM only runs an override that exists in a Java class, so a build plugin writes one:
+
+```mermaid
+flowchart LR
+    S["<b>MainActivity: Activity</b><br/>Swift"] -- "SwiftAndroidPlugin<br/>generates" --> J["<b>MainActivity.java</b><br/>extends Activity<br/>native onCreate(…)"]
+    J -- "JNI" --> O["<b>your override</b><br/>Swift"]
+```
 
 ## Install
 
@@ -36,111 +54,52 @@ No Java, Kotlin or Gradle project. See [Examples/HelloActivity](Examples/HelloAc
 curl -fsSL https://github.com/atpugvaraa/swan/releases/latest/download/install.sh | bash
 ```
 
-or with Homebrew:
-
-```bash
-brew install atpugvaraa/atpugvaraa/swan
-swift-android install
-```
-
-The script downloads the release for your machine (macOS 15+, universal; Linux x86_64), checks its
-sha256, installs `swift-android` to `~/.local/bin` (`SWAN_INSTALL_DIR` changes that; sudo only if the
-directory is not yours), links it into the active Swift toolchain so that `swift android` works, and
-tells you what is still missing: a swift.org toolchain (swiftly, not Xcode's), the
-[Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html),
-an Android SDK with an NDK (`ANDROID_HOME`), and for apps a JDK and `adb`.
-
-From source: `swift run swift-android install`. Link again after installing a new toolchain.
+or `brew install atpugvaraa/atpugvaraa/swan`. macOS 15+ (universal) and Linux x86_64.
 
 ## Quickstart
 
-1. Install, as above, then `swift android setup`. It checks a swift.org toolchain, the Swift SDK for
-   Android built for that exact toolchain, an NDK, and the link between the SDK and the NDK, and
-   installs what is missing after asking (`--yes` skips the questions, `--check` only reports,
-   `--use` lets it switch the active toolchain). Versions are pinned together; a `swan.json` can
-   change them.
-2. In a package with a dynamic library product: `swift android build --product MyLib`.
-3. Package it for a Gradle app: `swift android aar MyLib -c release --static-swift-stdlib`, then
-   `implementation(files("libs/MyLib.aar"))`.
+```bash
+swift android setup                     # toolchain, Swift SDK for Android, NDK: checked, installed if missing
+swift android build --product MyLib     # cross-compile
+swift android aar MyLib -c release      # MyLib.aar, for a Gradle app
+```
 
-A real one is cisum's Swift bridge, `Packages/StreamingKit/AndroidBridge`, which is exactly step 3.
-Every verb is a short list of ordinary commands: [docs/BY-HAND.md](docs/BY-HAND.md).
+`setup --check` only reports. [How it works](docs/HOW-IT-WORKS.md) · [Every command, by hand](docs/BY-HAND.md)
 
-## Verbs
+## What you get
 
 | | |
 |---|---|
-| `swift android build` | Cross-compile the package. Other options go to `swift build`. |
-| `swift android run <product> [args]` | An executable runs from the device's shell and returns its exit status. A dynamic library is packaged as an app, installed and launched. |
-| `swift android aar <product>` | Package a dynamic library as `<product>.aar` for a Gradle app: `implementation(files("libs/<product>.aar"))`. Static Swift runtime with the OpenSSL/zlib URLSession needs, a loader class, consumer R8 rules, and with `-c release` stripped libraries plus a `.symbols/` copy. `--output`, `--install-to DIR`; stdout is the path. |
-| `swift android wrap <target> [java.class …]` | Generate Swift wrappers for Java classes into `Sources/<target>/Generated`. |
-| `swift android setup` | Check and install the toolchain, Swift SDK for Android, NDK and links, pinned together. `--check` only reports. |
-| `swift android install` | Link the tool into the active toolchain. |
+| `swift android setup` | A machine that can build for Android: pinned toolchain, SDK and NDK, linked. |
+| `swift android build` | `swift build` with the right SDK and triple. |
+| `swift android run` | Build, package an APK (no Gradle), install, launch. Executables run from the shell. |
+| `swift android aar` | A Gradle-ready `.aar`: static runtime, loader class, R8 rules, symbols. |
+| `swift android wrap` | Swift wrappers for any Java class, from `android.jar` or your own jars. |
+| `SwiftAndroidPlugin` | A Swift class that inherits a Java class becomes a real Java subclass. |
+| `AnyJavaObject.implemented(by:)` | A Swift closure as a Java interface. |
 
-`--arch` (default: the attached device's) and `--api` (default 28) apply to `build` and `run`.
+Built on [swift-java](https://github.com/swiftlang/swift-java) and the Swift SDK for Android.
 
-## An app
+## Examples
 
-A package whose product is a dynamic library, with an `Android/` directory beside `Package.swift`:
+| | |
+|---|---|
+| [HelloJNI](Examples/HelloJNI) | A Java Activity calling one Swift function. |
+| [HelloActivity](Examples/HelloActivity) | The Activity above, with a button, in pure Swift. |
+| [HelloExtract](Examples/HelloExtract) | Java calling a typed Swift API (swift-java's jextract). |
 
-```
-Android/AndroidManifest.xml   required
-Android/java/                 optional Java sources
-Android/res/                  optional resources
-```
+The same plugin also lets Swift subclass Minecraft's `Screen` in a Fabric mod.
 
-`run` compiles Java with `javac` and `d8`, links the manifest with `aapt2`, adds the Swift libraries,
-signs with the debug keystore, and uses `adb` to install and launch.
+## Limits
 
-## Subclassing Java classes in Swift
+Swan is v0.x.
 
-Add the plugin to the target:
-
-```swift
-.target(
-    name: "HelloActivity",
-    dependencies: [.product(name: "AndroidKit", package: "swan")],
-    swiftSettings: [.swiftLanguageMode(.v5)],
-    plugins: [.plugin(name: "SwiftAndroidPlugin", package: "swan")]
-)
-```
-
-A JVM only runs an override that exists in a Java class. For each Swift class that inherits from a
-`@JavaClass` wrapper, the plugin writes a Java subclass whose overrides call into Swift, and the JNI
-entry points for them. The Java class is named `<module, lowercased>.<Swift class>`; that is the
-name the manifest uses. The Java object keeps its Swift object alive, so stored properties persist.
-
-A Swift closure becomes a Java interface with `SomeInterface.implemented { method, arguments in … }`.
-
-## Calling Swift from Java
-
-Add swift-java's `JExtractSwiftPlugin` and a `swift-java.config` to a target, and its public Swift
-API becomes Java classes. `swift android run` compiles those bindings, and the SwiftKit classes
-they need, straight into the APK: nothing is published to Maven and there is no Gradle plugin.
-See [Examples/HelloExtract](Examples/HelloExtract).
-
-## Wrapping more of Android, or any jar
-
-```bash
-swift android wrap AndroidKit android.widget.Toast android.net.Uri
-swift android wrap FabricKit --cp minecraft.jar:brigadier.jar net.minecraft.client.gui.screens.Screen
-```
-
-## Not only Android
-
-The generator and the `Swan` library have no Android in them. A Fabric mod uses the same plugin for
-a Swift subclass of Minecraft's `Screen`, with Gradle compiling the generated Java from
-`.build/plugins/outputs/<package>/<target>/destination/SwiftAndroidPlugin/swan-java`.
-
-## Limits today
-
-- Overrides are found with regular expressions: parameters that are closures, tuples or
-  two-argument generics are not understood.
-- A Swift subclass repeats the constructors its wrapper declares. swift-java 0.7.0 does not wrap
-  protected constructors or generic methods, so those are declared by hand (see FabricKit).
-- Abstract Java methods cannot be overridden yet (the generated Java calls `super`).
+- The API is Java's, written in Swift: there is no SwiftUI or Compose layer.
+- Overrides are found with regular expressions, so closure or tuple parameters are not understood.
+- Protected constructors and generic methods are left out of swift-java's wrappers and are declared by hand.
 - A Swift object made for a Java object is never freed.
-- The APK carries the whole Swift runtime uncompressed (about 125 MB) and one architecture.
-- `print` goes nowhere in an app; there is no logcat bridge yet.
-- Kotlin sources are not compiled (Java only): there is no `kotlinc` step.
-- No AndroidManifest generation for apps, no release signing. An `.aar` holds one architecture.
+- An `.aar` holds one architecture.
+
+All of them, with the reasons: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#limits-in-full).
+
+MIT
