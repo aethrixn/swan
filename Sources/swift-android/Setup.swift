@@ -133,11 +133,12 @@ func verbLinked() -> Bool {
 
 // MARK: - Fixes
 
+/// Always absolute: later steps need the directory it is in, and a bare name has none.
 func swiftlyPath() -> String? {
     let home = NSHomeDirectory()
-    let candidates = ["\(home)/.swiftly/bin/swiftly", "\(home)/.local/share/swiftly/bin/swiftly"]
-    if output(["swiftly", "--version"]) != nil { return "swiftly" }
-    return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    if let found = output(["which", "swiftly"]), found.hasPrefix("/") { return found }
+    return ["\(home)/.swiftly/bin/swiftly", "\(home)/.local/share/swiftly/bin/swiftly"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
 /// swiftly's own installer, from swift.org. ponytail: written from swiftly's documentation, and only
@@ -182,8 +183,7 @@ func ensureToolchain(_ pins: Pins, _ options: SetupOptions) throws {
     if options.use {
         try run([swiftly] + swiftlyUseArguments(pins.swift))
         // This process keeps its old PATH, so later steps would still find the old `swift`.
-        if swiftly != "swiftly" {
-            let bin = URL(fileURLWithPath: swiftly).deletingLastPathComponent().path
+        if let bin = swiftlyBinDirectory(swiftly) {
             setenv("PATH", pathPrepending(bin, to: ProcessInfo.processInfo.environment["PATH"] ?? ""), 1)
         }
     } else {

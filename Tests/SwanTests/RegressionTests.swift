@@ -146,3 +146,10 @@ private let screenWrappers = ["Screen": "net.minecraft.Screen", "ButtonBuilder":
     #expect(swiftlyBinDirectory("swiftly") == nil)  // already on PATH
     #expect(swiftlyBinDirectory(nil) == nil)
 }
+
+/// swiftlyPath() returned the bare name `swiftly` once it was on PATH, which has no directory to hand
+/// to the next CI step, so setup never wrote GITHUB_PATH and the next step used the runner's own Swift.
+@Test func swiftlyIsAlwaysFoundByAbsolutePath() {
+    let path = swiftlyPath()
+    #expect(path == nil || path!.hasPrefix("/"))
+}
