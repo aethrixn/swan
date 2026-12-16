@@ -86,5 +86,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/swan.rb
+          git diff --cached --quiet && { echo "Formula/swan.rb is already at $VERSION"; exit 0; }
           git commit -m "swan $VERSION"
           git push

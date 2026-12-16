@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs swan (`swift android`).
 #   curl -fsSL https://github.com/atpugvaraa/swan/releases/latest/download/install.sh | bash
-# SWAN_VERSION=v0.1.0 picks a release; SWAN_BASE_URL overrides where assets come from (tests); SWAN_INSTALL_DIR picks the directory (default ~/.local/bin).
+# SWAN_VERSION=v0.1.0 picks a release; SWAN_BASE_URL overrides where assets come from (tests); SWAN_INSTALL_DIR picks the directory (default ~/.local/bin); SWAN_SKIP_LINK=1 leaves the toolchain alone (tests).
 set -euo pipefail
 
 REPO=atpugvaraa/swan
@@ -41,7 +41,7 @@ if command -v swift >/dev/null; then
   echo "ok  swift: $(swift --version 2>&1 | head -1)"
   if swift sdk list 2>/dev/null | grep -qi android; then echo "ok  Swift SDK for Android"
   else echo "--  Swift SDK for Android: https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html"; fi
-  "$DIR/swift-android" install || echo "--  could not link into the toolchain; use a swift.org toolchain (swiftly), not Xcode's"
+  [ -n "${SWAN_SKIP_LINK:-}" ] || "$DIR/swift-android" install || echo "--  could not link into the toolchain; use a swift.org toolchain (swiftly), not Xcode's"
 else
   echo "--  swift: install a swift.org toolchain with swiftly: https://www.swift.org/install"
 fi

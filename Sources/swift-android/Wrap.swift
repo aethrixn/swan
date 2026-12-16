@@ -23,6 +23,11 @@ func capture(_ command: [String]) -> (text: String, succeeded: Bool) {
     return (String(decoding: data, as: UTF8.self), process.terminationStatus == 0)
 }
 
+/// swift-java rejects a colon-joined list ("Classpath element must not contain `:`"): one --cp per jar.
+func classpathArguments(_ classpath: [String]) -> [String] {
+    classpath.flatMap { $0.split(separator: ":") }.flatMap { ["--cp", String($0)] }
+}
+
 func wrap(_ arguments: [String]) throws {
     var classpath: [String] = [], classes: [String] = [], target: String?
     var rest = arguments[...]
@@ -69,7 +74,7 @@ func wrap(_ arguments: [String]) throws {
         "\(bin)/swift-java", "wrap-java", "--swift-module", target, "--config", configPath,
         "--depends-on", "SwiftJava=\(checkout)/Sources/SwiftJava/swift-java.config",
         "-o", generated,
-    ] + classpath.flatMap { $0.split(separator: ":") }.flatMap { ["--cp", String($0)] })  // one jar per --cp
+    ] + classpathArguments(classpath))
     guard result.succeeded else { throw Failure(message: result.text) }
 
     // Methods are left out when a type they use is not wrapped. Say which classes would unlock the most.

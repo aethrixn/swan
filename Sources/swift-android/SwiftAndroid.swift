@@ -215,6 +215,13 @@ func sharedLibraries(in directory: String) -> [String] {
 }
 
 /// Symlinks this executable into the toolchain's usr/bin, the only place `swift` looks for verbs.
+/// `/opt/homebrew/Cellar/swan/0.1.0/bin/swift-android` → `/opt/homebrew/bin/swift-android`, when that exists.
+func stableHomebrewPath(_ path: String, exists: (String) -> Bool) -> String {
+    guard let cellar = path.range(of: "/Cellar/") else { return path }
+    let stable = String(path[..<cellar.lowerBound]) + "/bin/swift-android"
+    return exists(stable) ? stable : path
+}
+
 func install() throws {
     // <toolchain>/usr/lib/swift, from the compiler itself: works with swiftly, Xcode or a plain install.
     guard let info = output([swift, "-print-target-info"]),
@@ -224,10 +231,7 @@ func install() throws {
     else { throw Failure(message: "could not find the active toolchain") }
 
     // Homebrew keeps each version in its Cellar, which `brew upgrade` deletes. Link its stable bin instead.
-    if case let path = me.path, let cellar = path.range(of: "/Cellar/") {
-        let stable = String(path[..<cellar.lowerBound]) + "/bin/swift-android"
-        if FileManager.default.fileExists(atPath: stable) { me = URL(fileURLWithPath: stable) }
-    }
+    me = URL(fileURLWithPath: stableHomebrewPath(me.path, exists: FileManager.default.fileExists(atPath:)))
     let link = URL(fileURLWithPath: resources).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("bin/swift-android")
     let files = FileManager.default

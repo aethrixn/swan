@@ -75,6 +75,11 @@ func javaMajor(_ versionOutput: String) -> Int? {
     return first == 1 ? match.2.flatMap { Int($0) } : first
 }
 
+/// Puts `bin` first, once, so a switched-to toolchain wins over the one this process started with.
+func pathPrepending(_ bin: String, to path: String) -> String {
+    ([bin] + path.split(separator: ":").map(String.init).filter { $0 != bin }).joined(separator: ":")
+}
+
 func loadConfig() -> [String: Any] {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: "swan.json")) else { return [:] }
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
@@ -169,7 +174,7 @@ func ensureToolchain(_ pins: Pins, _ options: SetupOptions) throws {
         // This process keeps its old PATH, so later steps would still find the old `swift`.
         if swiftly != "swiftly" {
             let bin = URL(fileURLWithPath: swiftly).deletingLastPathComponent().path
-            setenv("PATH", bin + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? ""), 1)
+            setenv("PATH", pathPrepending(bin, to: ProcessInfo.processInfo.environment["PATH"] ?? ""), 1)
         }
     } else {
         print("Swift \(pins.swift) is installed but is not the active toolchain. Run `swiftly use \(pins.swift)`, then `swift android setup` again, or pass --use.")

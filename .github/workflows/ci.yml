@@ -1,0 +1,46 @@
+name: CI
+
+# Every bug found so far has a test: Tests/SwanTests/RegressionTests.swift and Tests/install-sh.
+# Linux matters because the Linux release binary is built there.
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift 6.4.2 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -O https://download.swift.org/swiftly/darwin/swiftly.pkg
+          installer -pkg swiftly.pkg -target CurrentUserHomeDirectory
+          ~/.swiftly/bin/swiftly init --quiet-shell-followup --assume-yes --skip-install
+          . ~/.swiftly/env.sh
+          swiftly install --use --assume-yes 6.4.2
+          echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Swift 6.4.2 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq binutils-gold libcurl4-openssl-dev
+          curl -fsSL "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" | tar xz
+          ./swiftly init --assume-yes --skip-install --quiet-shell-followup
+          . ~/.local/share/swiftly/env.sh
+          swiftly install --use --assume-yes 6.4.2
+          echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Unit and regression tests
+        run: swift test
+
+      - name: install.sh
+        run: bash Tests/install-sh/test.sh
+
+      - name: Formula
+        run: ruby -c packaging/homebrew/swan.rb

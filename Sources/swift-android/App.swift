@@ -132,13 +132,20 @@ func compileJava(from source: String, into classes: String, androidJar: String) 
 ///     classes.jar           compiled Java (empty when the package has none)
 ///     jni/<abi>/*.so        the Swift libraries
 ///     assets/               the package's Android/assets, if any
-func aar(_ parsed: Invocation) throws {
-    // Nothing runs, so words after the product are more options, not a program's arguments.
+/// `swift android aar Product -c release --static-swift-stdlib`: nothing runs, so words after the
+/// product are more options, not a program's arguments.
+func aarInvocation(_ parsed: Invocation) throws -> Invocation {
     var invocation = parsed
     let trailing = try Invocation(parsed.programArguments, takesProduct: false)
     invocation.buildArguments += trailing.buildArguments
     invocation.arch = trailing.arch ?? parsed.arch
     if trailing.api != "28" { invocation.api = trailing.api }  // 28 is the default
+    invocation.programArguments = []
+    return invocation
+}
+
+func aar(_ parsed: Invocation) throws {
+    let invocation = try aarInvocation(parsed)
     let built = try buildProduct(invocation)
     let fm = FileManager.default
     let source = fm.currentDirectoryPath + "/Android"
