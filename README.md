@@ -54,8 +54,12 @@ From source: `swift run swift-android install`. Link again after installing a ne
 
 ## Quickstart
 
-1. Install, as above. A package with a dynamic library product is all it takes; no Gradle project.
-2. In the package: `swift android build --product MyLib` (Swift SDK and triple are found for you).
+1. Install, as above, then `swift android setup`. It checks a swift.org toolchain, the Swift SDK for
+   Android built for that exact toolchain, an NDK, and the link between the SDK and the NDK, and
+   installs what is missing after asking (`--yes` skips the questions, `--check` only reports,
+   `--use` lets it switch the active toolchain). Versions are pinned together; a `swan.json` can
+   change them.
+2. In a package with a dynamic library product: `swift android build --product MyLib`.
 3. Package it for a Gradle app: `swift android aar MyLib -c release --static-swift-stdlib`, then
    `implementation(files("libs/MyLib.aar"))`.
 
@@ -70,6 +74,7 @@ Every verb is a short list of ordinary commands: [docs/BY-HAND.md](docs/BY-HAND.
 | `swift android run <product> [args]` | An executable runs from the device's shell and returns its exit status. A dynamic library is packaged as an app, installed and launched. |
 | `swift android aar <product>` | Package a dynamic library as `<product>.aar` for a Gradle app: `implementation(files("libs/<product>.aar"))`. `-c release` strips it. |
 | `swift android wrap <target> [java.class …]` | Generate Swift wrappers for Java classes into `Sources/<target>/Generated`. |
+| `swift android setup` | Check and install the toolchain, Swift SDK for Android, NDK and links, pinned together. `--check` only reports. |
 | `swift android install` | Link the tool into the active toolchain. |
 
 `--arch` (default: the attached device's) and `--api` (default 28) apply to `build` and `run`.

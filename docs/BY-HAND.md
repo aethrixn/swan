@@ -24,6 +24,33 @@ ls -l <toolchain>/usr/bin/swift-android               # a symlink into this repo
 
 `swift android install` makes that symlink (`install()` in `SwiftAndroid.swift`).
 
+## 0b. `swift android setup`
+
+`Setup.swift`. It checks these, in order, and fixes what is missing. Run the checks yourself:
+
+```bash
+swift --version                          # must say swift-<v>-RELEASE; Xcode's swift does not count
+swift sdk list                           # must list swift-<v>-RELEASE_android
+ls $ANDROID_HOME/ndk                     # must have the pinned NDK (30.0.16248370 for 6.4.2)
+ls <sdk bundle>/swift-android/ndk-sysroot/usr/lib/aarch64-linux-android   # exists once linked
+javac -version                           # 17 or newer
+swift android                            # prints USAGE once swift-android is in the toolchain
+```
+
+The fixes, which are the commands the Swift SDK's getting-started page lists:
+
+```bash
+swiftly install --assume-yes 6.4.2 && swiftly use --assume-yes 6.4.2     # --use only
+swift sdk install <sdk url> --checksum <sha256>
+yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;30.0.16248370"
+ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370 bash <sdk bundle>/swift-android/scripts/setup-android-sdk.sh
+swift android install
+```
+
+The pins are in `knownPins` in `Setup.swift`; `swan.json` (`swift`, `ndk`, `sdkURL`, `sdkChecksum`)
+overrides them. It does not install OS packages swiftly needs on Linux (`binutils-gold`,
+`libcurl4-openssl-dev`).
+
 ## 1. `swift android build`
 
 `build()` in `SwiftAndroid.swift`. One command:

@@ -1,0 +1,43 @@
+name: Setup test
+
+# Runs `swift android setup` on clean runners, where it has real work to do: install swiftly and
+# the toolchain, the Swift SDK for Android, the NDK, and link them. Then it builds a package.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["Sources/swift-android/Setup.swift", ".github/workflows/setup-test.yml"]
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: OS packages swiftly needs (setup does not install these)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq binutils-gold libcurl4-openssl-dev
+
+      - name: Build swan with the Swift the runner already has
+        run: |
+          swift --version
+          swift build --product swift-android
+          echo "$(swift build --product swift-android --show-bin-path)" >> "$GITHUB_PATH"
+
+      - name: Starting state
+        run: swift-android setup --check || true
+
+      - name: Setup
+        run: swift-android setup --yes --use
+
+      - name: Check
+        run: swift-android setup --check
+
+      - name: A package builds for Android
+        run: |
+          mkdir "$RUNNER_TEMP/hello" && cd "$RUNNER_TEMP/hello"
+          swift package init --type executable --name hello
+          swift android build

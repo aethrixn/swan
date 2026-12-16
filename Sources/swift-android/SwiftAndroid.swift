@@ -21,6 +21,13 @@ let usage = """
           added to Sources/<target>/swift-java.config; with none named, the list is regenerated.
           Classes come from the newest installed android.jar, or from --cp when given.
 
+      setup [--check] [--yes] [--use] [--swift VERSION]
+          Make this machine ready: a swift.org toolchain, the Swift SDK for Android built for it, an
+          NDK, the two linked, and `swift android` linked into the toolchain. Versions are pinned
+          together (a swan.json in the current directory can change them). --check only reports,
+          and exits 1 when something is missing. It asks before each install unless --yes or CI is
+          set, and it only switches the active toolchain with --use.
+
       install
           Link this tool into the active toolchain, so `swift android` works.
 
@@ -240,6 +247,7 @@ enum SwiftAndroid {
             case "build": _ = try build(Invocation(Array(arguments.dropFirst()), takesProduct: false))
             case "run": try runOnDevice(Invocation(Array(arguments.dropFirst()), takesProduct: true))
             case "install": try install()
+            case "setup": try setup(Array(arguments.dropFirst()))
             case "aar": try aar(Invocation(Array(arguments.dropFirst()), takesProduct: true))
             case "wrap": try wrap(Array(arguments.dropFirst()))
             case "generate": try generate(Array(arguments.dropFirst()))  // run by the build plugin

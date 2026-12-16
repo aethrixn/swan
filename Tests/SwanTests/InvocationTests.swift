@@ -78,3 +78,29 @@ import Testing
     let swift = try swiftThunks([mine], package: "mod", wrappers: wrappers)
     #expect(swift.contains(#"SwanPeer.new("mod.Mine", "(Lnet/minecraft/Component;I)V", arguments, env)"#))
 }
+
+@Test func setupPinsTheToolchainSDKAndNDKTogether() throws {
+    let pins = try resolvePins(swift: nil, config: [:])
+    #expect(pins.swift == "6.4.2")
+    #expect(pins.sdkName == "swift-6.4.2-RELEASE_android")
+    #expect(pins.ndk == "30.0.16248370")
+    #expect(pins.sdkChecksum?.count == 64)
+
+    // swan.json overrides one value without losing the rest.
+    #expect(try resolvePins(swift: nil, config: ["ndk": "29.0.1"]).ndk == "29.0.1")
+    // A version swan does not know needs its NDK spelled out; the SDK URL follows swift.org's pattern.
+    #expect(throws: Failure.self) { try resolvePins(swift: "6.9.9", config: [:]) }
+    let unknown = try resolvePins(swift: "6.9.9", config: ["ndk": "31.0"])
+    #expect(unknown.sdkURL.hasSuffix("swift-6.9.9-RELEASE/swift-6.9.9-RELEASE_android.artifactbundle.tar.gz"))
+    #expect(unknown.sdkChecksum == nil)
+}
+
+@Test func setupOptionsAndJavaVersions() throws {
+    let options = try SetupOptions(["--check", "--yes", "--swift", "6.4.2", "--use"])
+    #expect(options.check && options.yes && options.use && options.swift == "6.4.2")
+    #expect(throws: Failure.self) { try SetupOptions(["--bogus"]) }
+    #expect(javaMajor("javac 27.0.1.0.3") == 27)
+    #expect(javaMajor("javac 17.0.21") == 17)
+    #expect(javaMajor("javac 1.8.0_402") == 8)
+    #expect(javaMajor("not java") == nil)
+}
