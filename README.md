@@ -5,8 +5,8 @@
 <h1 align="center">Swan</h1>
 
 <p align="center">
-  <b>Swift on Android, without the glue.</b><br>
-  <code>swift android build · run · aar · setup</code> and Swift classes that extend Java classes.
+  <b>Build, run and package Swift for Android from one CLI, and write Swift classes that extend Java classes.</b><br>
+  <code>swift android build · run · aar · setup</code>
 </p>
 
 <p align="center">
